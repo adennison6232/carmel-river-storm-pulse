@@ -410,27 +410,13 @@ The network pulse is a visualization of delayed effective precipitation. Observe
 
 ## Storm Pulse Animation
 
-<p>This animation shows the routed effective-precipitation pulse moving through the Carmel River synthetic stream network. Stream color represents pulse magnitude, while stream width represents Strahler order.</p>
-
-::: {style="width: 100%; max-width: 1000px;"}
-```{=html}
-<video
-  controls
-  preload="metadata"
-  width="1000"
-  height="647"
-  style="width: 100%; height: auto;">
-```
+This animation shows the routed effective-precipitation pulse moving through the Carmel River synthetic stream network.
 
 ```{=html}
-<source
-  src="outputs/carmel_river_storm_pulse.mp4"
-  type="video/mp4">
+<video controls preload="metadata"
+       style="display:block; width:100%; max-width:1200px; height:auto;">
 ```
 
-Your browser does not support HTML video.
+<source src="carmel_river_storm_pulse.mp4" type="video/mp4">
 
-</video>
-
-</div>
-:::
+Your browser does not support embedded video. </video>
