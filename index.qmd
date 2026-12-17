@@ -1,0 +1,436 @@
+---
+title: "Storm Pulse Through the Carmel River Synthetic Stream Network"
+author: "Adam Dennison"
+format:
+  html:
+    embed-resources: false
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+library(sf)
+library(readr)
+library(lubridate)
+
+data_dir <- "C:/GEOG_576/Final_Project/data"
+output_dir <- "C:/GEOG_576/Final_Project/outputs"
+
+reaches <- st_read(
+  file.path(data_dir, "reaches_routed.gpkg"),
+  layer = "reaches_routed",
+  quiet = TRUE
+)
+
+event <- read_csv(
+  file.path(
+    data_dir,
+    "event_with_effective_precipitation.csv.csv"
+  ),
+  show_col_types = FALSE
+)
+
+discharge <- read_csv(
+  file.path(
+    data_dir,
+    "discharge_hourly.csv"
+  ),
+  show_col_types = FALSE
+)
+
+# Clean column names
+names(event) <- trimws(names(event))
+names(discharge) <- trimws(names(discharge))
+
+# Rename event time column
+if ("DATE" %in% names(event)) {
+  names(event)[names(event) == "DATE"] <- "time"
+}
+
+if (!"time" %in% names(event)) {
+  names(event)[1] <- "time"
+}
+
+# Rename precipitation columns
+if ("PRECIP(mm)" %in% names(event)) {
+  names(event)[names(event) == "PRECIP(mm)"] <- "precip_mm"
+}
+
+if ("effective_precip(mm)" %in% names(event)) {
+  names(event)[
+    names(event) == "effective_precip(mm)"
+  ] <- "effective_precipitation_mm"
+}
+
+# Rename discharge PivotTable columns
+if (!"time" %in% names(discharge)) {
+  names(discharge)[1] <- "time"
+}
+
+if (!"discharge_m3s" %in% names(discharge)) {
+  names(discharge)[2] <- "discharge_m3s"
+}
+
+# Remove the PivotTable total row
+discharge <- discharge[
+  !grepl(
+    "Grand Total",
+    as.character(discharge$time),
+    ignore.case = TRUE
+  ),
+]
+
+# Parse event times
+event$time <- parse_date_time(
+  as.character(event$time),
+  orders = c(
+    "ymd HMS",
+    "ymd HM",
+    "mdy HMS",
+    "mdy HM",
+    "mdy I:M p",
+    "mdy I:M:S p"
+  ),
+  tz = "UTC"
+)
+
+# Parse discharge times
+discharge$time <- parse_date_time(
+  as.character(discharge$time),
+  orders = c(
+    "ymd HMS",
+    "ymd HM",
+    "mdy HMS",
+    "mdy HM",
+    "mdy I:M p",
+    "mdy I:M:S p"
+  ),
+  tz = "UTC"
+)
+
+# Convert numeric columns
+event$precip_mm <- as.numeric(
+  event$precip_mm
+)
+
+event$effective_precipitation_mm <-
+  as.numeric(
+    event$effective_precipitation_mm
+  )
+
+discharge$discharge_m3s <- as.numeric(
+  discharge$discharge_m3s
+)
+
+# Verify required fields
+stopifnot(
+  all(
+    c(
+      "time",
+      "precip_mm",
+      "effective_precipitation_mm"
+    ) %in% names(event)
+  )
+)
+
+stopifnot(
+  all(
+    c(
+      "time",
+      "discharge_m3s"
+    ) %in% names(discharge)
+  )
+)
+
+# Verify that timestamps parsed correctly
+if (any(is.na(event$time))) {
+  stop("Some precipitation timestamps could not be parsed.")
+}
+
+if (any(is.na(discharge$time))) {
+  stop("Some discharge timestamps could not be parsed.")
+}
+routing_state <- read_csv(
+  file.path(
+    output_dir,
+    "routing_state.csv"
+  ),
+  show_col_types = FALSE
+)
+
+routing_state$display_time <- as.POSIXct(
+  routing_state$display_time,
+  tz = "UTC"
+)
+
+routing_state$source_time <- as.POSIXct(
+  routing_state$source_time,
+  tz = "UTC"
+)
+```
+
+## Storm event
+
+This project analyzes the largest complete precipitation event in the gage-delineated Carmel River basin. Precipitation is reported in millimeters, and discharge is reported in cubic meters per second.
+
+```{r}
+storm_metrics <- data.frame(
+  Metric = c(
+    "Storm start",
+    "Storm end",
+    "Duration (hours)",
+    "Total precipitation (mm)",
+    "Maximum hourly precipitation (mm)",
+    "Time of maximum precipitation"
+  ),
+  Value = c(
+    format(min(event$time), "%Y-%m-%d %H:%M UTC"),
+    format(max(event$time), "%Y-%m-%d %H:%M UTC"),
+    round(as.numeric(
+      difftime(
+        max(event$time),
+        min(event$time),
+        units = "hours"
+      )
+    ), 2),
+    round(sum(event$precip_mm, na.rm = TRUE), 2),
+    round(max(event$precip_mm, na.rm = TRUE), 2),
+    format(
+      event$time[which.max(event$precip_mm)],
+      "%Y-%m-%d %H:%M UTC"
+    )
+  )
+)
+
+knitr::kable(storm_metrics)
+```
+
+## Basin and network
+
+The basin is delineated upstream of the discharge gage. The synthetic stream network was derived from a DEM and includes reach length, stream order, endpoint elevations, directed slope, and network connectivity.
+
+```{r}
+plot(
+  st_geometry(reaches),
+  col = "steelblue",
+  lwd = 0.7,
+  main = "Synthetic Stream Network",
+  axes = FALSE
+)
+```
+
+```{r}
+network_metrics <- data.frame(
+  Metric = c(
+    "Number of reaches",
+    "Minimum reach length (m)",
+    "Maximum reach length (m)",
+    "Minimum slope (%)",
+    "Maximum slope (%)",
+    "Minimum Strahler order",
+    "Maximum Strahler order"
+  ),
+  Value = c(
+    nrow(reaches),
+    round(min(reaches$length_m, na.rm = TRUE), 2),
+    round(max(reaches$length_m, na.rm = TRUE), 2),
+    round(min(reaches$slope_pct, na.rm = TRUE), 2),
+    round(max(reaches$slope_pct, na.rm = TRUE), 2),
+    min(reaches$strahler_order, na.rm = TRUE),
+    max(reaches$strahler_order, na.rm = TRUE)
+  )
+)
+
+knitr::kable(network_metrics)
+```
+
+## Effective precipitation
+
+Effective precipitation was calculated using a basin-wide runoff coefficient:
+
+``` text
+effective precipitation = runoff coefficient × precipitation
+```
+
+```{r}
+runoff_coefficient <- unique(
+  event$runoff_coefficent
+)[1]
+
+effective_metrics <- data.frame(
+  Metric = c(
+    "Runoff coefficient",
+    "Total precipitation (mm)",
+    "Total effective precipitation (mm)",
+    "Maximum effective precipitation (mm)",
+    "Time of maximum effective precipitation"
+  ),
+  Value = c(
+    runoff_coefficient,
+    round(sum(event$precip_mm, na.rm = TRUE), 2),
+    round(
+      sum(
+        event$effective_precipitation_mm,
+        na.rm = TRUE
+      ),
+      2
+    ),
+    round(
+      max(
+        event$effective_precipitation_mm,
+        na.rm = TRUE
+      ),
+      2
+    ),
+    format(
+      event$time[
+        which.max(
+          event$effective_precipitation_mm
+        )
+      ],
+      "%Y-%m-%d %H:%M UTC"
+    )
+  )
+)
+
+knitr::kable(effective_metrics)
+```
+
+```{r}
+plot(
+  event$time,
+  event$effective_precipitation_mm,
+  type = "h",
+  lwd = 8,
+  col = "darkgreen",
+  main = "Hourly Effective Precipitation",
+  xlab = "Time",
+  ylab = "Effective precipitation (mm)"
+)
+```
+
+## Pulse routing
+
+The effective-precipitation signal was routed through the directed stream network using reach length and an effective travel-time coefficient.
+
+At junctions, cumulative travel time was calculated using the longest upstream arrival time plus the travel time of the downstream reach. This represents a visualization rule rather than measured channel velocity or reach-scale discharge.
+
+```{r}
+routing_metrics <- data.frame(
+  Metric = c(
+    "Maximum cumulative travel time (hours)",
+    "Minimum reach travel time (hours)",
+    "Maximum reach travel time (hours)"
+  ),
+  Value = c(
+    round(
+      max(
+        reaches$cumulative_time_hr,
+        na.rm = TRUE
+      ),
+      2
+    ),
+    round(
+      min(
+        reaches$travel_time_hr,
+        na.rm = TRUE
+      ),
+      2
+    ),
+    round(
+      max(
+        reaches$travel_time_hr,
+        na.rm = TRUE
+      ),
+      2
+    )
+  )
+)
+
+knitr::kable(routing_metrics)
+```
+
+## Hydrograph results
+
+```{r hydrograph}
+#| echo: false
+#| warning: false
+#| message: false
+#| fig-width: 9
+#| fig-height: 5
+
+library(readr)
+library(dplyr)
+library(lubridate)
+
+discharge <- read_csv(
+  "data/discharge_hourly.csv",
+  show_col_types = FALSE
+) |>
+  mutate(
+    time = parse_date_time(
+      time,
+      orders = c(
+        "m/d/Y H:M",
+        "m/d/Y H:M:S"
+      ),
+      tz = "UTC"
+    ),
+    discharge_m3s = as.numeric(discharge_m3s)
+  ) |>
+  filter(!is.na(time)) |>
+  arrange(time)
+
+if (nrow(discharge) != 72) {
+  stop(
+    "Expected 72 hourly discharge records, found ",
+    nrow(discharge)
+  )
+}
+
+plot(
+  discharge$time,
+  discharge$discharge_m3s,
+  type = "l",
+  lwd = 2.5,
+  col = "#2166AC",
+  xlab = "Time",
+  ylab = "Discharge (m³/s)",
+  main = "Observed Hourly Discharge"
+)
+```
+
+## Assumptions and limitations
+
+This project represents a one-dimensional routed storm pulse through a synthetic stream network. Effective precipitation is calculated rather than separately observed. The model does not estimate flood depth, two-dimensional inundation, physical channel velocity, or measured discharge within individual reaches.
+
+The network pulse is a visualization of delayed effective precipitation. Observed discharge is available only at the outlet gage. Reach-scale pulse values are modeled values.
+
+## Storm Pulse Animation
+
+<p>This animation shows the routed effective-precipitation pulse moving through the Carmel River synthetic stream network. Stream color represents pulse magnitude, while stream width represents Strahler order.</p>
+
+::: {style="width: 100%; max-width: 1000px;"}
+```{=html}
+<video
+  controls
+  preload="metadata"
+  width="1000"
+  height="647"
+  style="width: 100%; height: auto;">
+```
+
+```{=html}
+<source
+  src="outputs/carmel_river_storm_pulse.mp4"
+  type="video/mp4">
+```
+
+Your browser does not support HTML video.
+
+</video>
+
+</div>
+:::
